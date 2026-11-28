@@ -1,0 +1,32 @@
+[project]
+name = "bonnetje"
+version = "0.1.0"
+description = "A small web UI for composing and printing on ESC/POS thermal receipt printers"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "pillow>=13.0.0",
+    "python-barcode>=0.16.1",
+    "python-escpos>=3.1",
+    "qrcode>=8.2",
+    "tomli-w>=1.2.0",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[project.scripts]
+bonnetje = "bonnetje:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:fastapi.testclient"]

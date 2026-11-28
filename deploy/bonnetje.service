@@ -1,0 +1,16 @@
+# systemd unit for running bonnetje on a Raspberry Pi.
+# Install:  sudo cp deploy/bonnetje.service /etc/systemd/system/ && sudo systemctl enable --now bonnetje
+# Adjust User and WorkingDirectory to where you cloned the repo.
+[Unit]
+Description=bonnetje - ESC/POS receipt printer UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/bonnetje
+ExecStart=/home/pi/.local/bin/uv run --frozen bonnetje serve --host 0.0.0.0 --port 8000
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

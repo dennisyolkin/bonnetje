@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>bonnetje</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧾</text></svg>">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">bonnetje</div>
+    <div class="doc-title">
+      <input id="doc-name" type="text" placeholder="Document name" aria-label="Document name">
+      <span id="dirty" class="dirty" title="Unsaved changes" hidden>●</span>
+    </div>
+    <div class="actions">
+      <button id="btn-new" type="button">New</button>
+      <button id="btn-save" type="button" class="primary" title="Save (Ctrl/⌘+S)">Save</button>
+      <button id="btn-copy" type="button" title="Save as a new document">Save copy</button>
+      <button id="btn-delete" type="button" class="danger-text">Delete</button>
+      <span class="sep"></span>
+      <button id="btn-settings" type="button" title="Printer settings">⚙ Settings</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <h2>Saved documents</h2>
+      <ul id="doc-list" class="doc-list"></ul>
+    </aside>
+
+    <section class="editor">
+      <div id="blocks" class="blocks"></div>
+      <div class="add-bar">
+        <span class="add-label">Add</span>
+        <button type="button" data-add="text">Text</button>
+        <button type="button" data-add="text_image">Text as image</button>
+        <button type="button" data-add="table">Table</button>
+        <button type="button" data-add="barcode">Barcode</button>
+        <button type="button" data-add="qr">QR code</button>
+        <button type="button" data-add="divider">Divider</button>
+        <button type="button" data-add="feed">Blank lines</button>
+      </div>
+    </section>
+
+    <section class="preview-pane">
+      <div class="preview-head">
+        <h2>Preview</h2>
+        <label class="check"><input id="doc-cut" type="checkbox"> Cut paper</label>
+      </div>
+      <div id="preview-error" class="preview-error" hidden></div>
+      <div class="paper-wrap">
+        <div class="paper" id="paper"><img id="preview" alt="Receipt preview"></div>
+      </div>
+      <div class="print-row">
+        <button id="btn-print" type="button" class="primary big">Print</button>
+        <a id="btn-bin" href="#" class="muted-link" title="Raw ESC/POS bytes, for debugging">download .bin</a>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog" id="settings-form">
+      <h2>Printer settings</h2>
+      <div class="grid">
+        <label>Printer IP / host<input name="printer.host" required></label>
+        <label>Port<input name="printer.port" type="number" min="1" max="65535"></label>
+        <label>Timeout (s)<input name="printer.timeout" type="number" step="0.5" min="1"></label>
+        <label class="wide">Init sequence <small>sent before every job</small>
+          <input name="printer.init_sequence" spellcheck="false" class="mono"></label>
+        <label>Text encoding <small>Python codec</small>
+          <input name="printer.encoding" list="encodings" spellcheck="false"></label>
+        <label>Image mode
+          <select name="printer.image_impl">
+            <option value="bitImageRaster">Raster (GS v 0)</option>
+            <option value="graphics">Graphics (GS ( L)</option>
+            <option value="bitImageColumn">Column (ESC *)</option>
+          </select></label>
+        <label>Paper width (dots) <small>576 = 80 mm, 384 = 58 mm</small>
+          <input name="printer.paper_width_px" type="number" min="128" max="2048"></label>
+        <label>Chars per line, font A<input name="printer.chars_per_line" type="number" min="8"></label>
+        <label>Chars per line, font B<input name="printer.chars_per_line_font_b" type="number" min="8"></label>
+        <label>Blank lines before cut<input name="printer.feed_before_cut" type="number" min="0" max="20"></label>
+      </div>
+      <details>
+        <summary>Fonts for text as image</summary>
+        <p class="hint">Leave empty to auto-detect. Currently used:</p>
+        <ul id="font-report" class="hint mono"></ul>
+        <div class="grid">
+          <label class="wide">Sans (regular .ttf)<input name="fonts.sans.regular" class="mono"></label>
+          <label class="wide">Serif (regular .ttf)<input name="fonts.serif.regular" class="mono"></label>
+          <label class="wide">Mono (regular .ttf)<input name="fonts.mono.regular" class="mono"></label>
+        </div>
+      </details>
+      <p id="settings-msg" class="hint"></p>
+      <div class="dialog-actions">
+        <button type="button" id="btn-check">Check connection</button>
+        <button type="button" id="btn-testpage">Print test page</button>
+        <button type="button" id="btn-cptest" title="Prints Cyrillic under several code pages, labelled">Code page test</button>
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button type="button" id="btn-settings-save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <datalist id="encodings">
+    <option value="cp866"><option value="cp1251"><option value="cp437"><option value="cp850">
+    <option value="cp852"><option value="cp1252"><option value="koi8_r"><option value="latin-1">
+  </datalist>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>
