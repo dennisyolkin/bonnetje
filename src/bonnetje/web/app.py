@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
@@ -10,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ..config import Settings
 from ..errors import BlockError, NotFoundError, PrinterError
+from ..images import MAX_UPLOAD_BYTES, ImageError
 from ..model import Document, DocumentSummary
 from ..service import Bonnetje
 
@@ -27,6 +29,10 @@ def create_app(service: Bonnetje | None = None) -> FastAPI:
     @app.exception_handler(PrinterError)
     async def _printer_error(_: Request, exc: PrinterError):
         return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+    @app.exception_handler(ImageError)
+    async def _image_error(_: Request, exc: ImageError):
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
 
     @app.exception_handler(NotFoundError)
     async def _not_found(_: Request, exc: NotFoundError):
@@ -66,10 +72,37 @@ def create_app(service: Bonnetje | None = None) -> FastAPI:
         svc.delete_document(doc_id)
         return Response(status_code=204)
 
+    # -- images (raw request body, so no multipart dependency is needed)
+    @app.post("/api/images")
+    async def upload_image(request: Request) -> dict:
+        data = bytearray()
+        async for chunk in request.stream():
+            data.extend(chunk)
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise ImageError(f"Image is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+        image_id, width, height = svc.add_image(bytes(data))
+        return {"id": image_id, "width": width, "height": height}
+
+    @app.get("/api/images/{image_id}")
+    def get_image(image_id: str) -> FileResponse:
+        path = svc.image_file(image_id)
+        if not path:
+            raise NotFoundError(f"Image {image_id} not found")
+        # Content-addressed: the bytes behind an id never change.
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    def _warnings(warnings) -> list[dict]:
+        return [{"block": w.index, "message": w.message} for w in warnings]
+
     # -- rendering & printing (work on unsaved drafts, too)
     @app.post("/api/preview", response_class=Response)
     def preview(doc: Document) -> Response:
-        return Response(svc.preview_png(doc), media_type="image/png", headers={"Cache-Control": "no-store"})
+        result = svc.preview(doc)
+        return Response(
+            result.png,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store", "X-Bonnetje-Warnings": json.dumps(_warnings(result.warnings))},
+        )
 
     @app.post("/api/escpos", response_class=Response)
     def escpos(doc: Document) -> Response:
@@ -81,8 +114,7 @@ def create_app(service: Bonnetje | None = None) -> FastAPI:
 
     @app.post("/api/print")
     def print_document(doc: Document) -> dict:
-        svc.print_document(doc)
-        return {"ok": True}
+        return {"ok": True, "warnings": _warnings(svc.print_document(doc))}
 
     @app.post("/api/printer/check")
     def check_printer() -> dict:

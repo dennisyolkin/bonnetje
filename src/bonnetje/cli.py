@@ -64,7 +64,8 @@ def main(argv: list[str] | None = None) -> int:
             for d in svc.list_documents():
                 print(f"{d.id}  {d.name}")
         elif command == "print":
-            svc.print_document(_load(svc, args.document))
+            for w in svc.print_document(_load(svc, args.document)):
+                print(f"warning: block {w.index + 1}: {w.message}", file=sys.stderr)
             print("Printed.")
         elif command == "render":
             args.output.write_bytes(svc.render_escpos(_load(svc, args.document)))

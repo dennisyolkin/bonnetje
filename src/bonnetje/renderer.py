@@ -6,6 +6,7 @@ the preview breaks lines and draws images exactly as the printer will.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Callable
 
 from escpos.printer import Dummy
@@ -15,6 +16,7 @@ from . import raster
 from .config import PrinterSettings
 from .errors import BlockError
 from .fonts import FontResolver
+from .images import ImageStore
 from .layout import layout_table, wrap_text
 from .model import (
     BarcodeBlock,
@@ -22,6 +24,7 @@ from .model import (
     DividerBlock,
     Document,
     FeedBlock,
+    ImageBlock,
     ImageTextBlock,
     QrBlock,
     TableBlock,
@@ -30,23 +33,48 @@ from .model import (
 
 
 
+@dataclass(frozen=True)
+class BlockWarning:
+    """Something was printed differently than intended, but printing went ahead."""
+
+    index: int
+    message: str
+
+
 class _BlockRenderer:
-    def __init__(self, settings: PrinterSettings, fonts: FontResolver):
+    def __init__(self, settings: PrinterSettings, fonts: FontResolver, images: ImageStore | None = None):
         self.settings = settings
         self.fonts = fonts
+        self.images = images
         self.paper_w = settings.paper_width_px
+        self.warnings: list[BlockWarning] = []
+        self._index = 0
 
     def _dispatch(self, block: Block) -> Callable[[Block], None]:
-        return getattr(self, f"_{block.type}")
+        name = "_image_block" if block.type == "image" else f"_{block.type}"
+        return getattr(self, name)
 
     def _walk(self, doc: Document) -> None:
+        self.warnings = []
         for i, block in enumerate(doc.blocks):
+            self._index = i
             try:
                 self._dispatch(block)(block)
             except BlockError:
                 raise
             except ValueError as exc:
                 raise BlockError(i, str(exc)) from exc
+
+    def picture(self, block: ImageBlock) -> Image.Image | None:
+        """The picture bitmap, or a placeholder (with a warning) if the file is missing.
+        Returns None for a block with no image chosen yet."""
+        if not block.image:
+            return None
+        img = self.images.load(block.image) if self.images else None
+        if img is None:
+            self.warnings.append(BlockWarning(self._index, "Image file is missing; a placeholder is printed instead"))
+            return raster.missing_picture(block, self.paper_w, self.fonts)
+        return raster.picture_image(block, img, self.paper_w)
 
     def text_lines(self, block: TextBlock) -> list[str]:
         cols = self.settings.cpl(block.font) // block.width
@@ -97,6 +125,10 @@ class EscposRenderer(_BlockRenderer):
     def _text_image(self, b: ImageTextBlock) -> None:
         if b.text.strip():
             self._image(raster.text_image(b, self.paper_w, self.fonts))
+
+    def _image_block(self, b: ImageBlock) -> None:
+        if (img := self.picture(b)) is not None:
+            self._image(img)
 
     def _barcode(self, b: BarcodeBlock) -> None:
         self._image(raster.barcode_image(b, self.paper_w, self.fonts))
@@ -155,6 +187,10 @@ class PreviewRenderer(_BlockRenderer):
     def _text_image(self, b: ImageTextBlock) -> None:
         if b.text.strip():
             self.parts.append(raster.text_image(b, self.paper_w, self.fonts))
+
+    def _image_block(self, b: ImageBlock) -> None:
+        if (img := self.picture(b)) is not None:
+            self.parts.append(img)
 
     def _barcode(self, b: BarcodeBlock) -> None:
         self.parts.append(raster.barcode_image(b, self.paper_w, self.fonts))

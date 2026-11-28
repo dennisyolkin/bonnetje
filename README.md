@@ -11,7 +11,7 @@ laptop or on a Raspberry Pi.
 
 ## Features
 
-- **Blocks:** text, text as image, tables, barcodes, QR codes, dividers and blank lines
+- **Blocks:** text, text as image, pictures, tables, barcodes, QR codes, dividers and blank lines
 - **Formatting:** bold, underline, inverted (white on black), alignment, font A/B, width and height 1–8×; italic and any font size for text as image
 - **Live preview:** matches what is printed
 - **Saved documents:** keep a document and print it again or change it later
@@ -52,6 +52,7 @@ uv run bonnetje codepage-test            # find the right code page for your lan
 |----------------|---------------------------|----------------------------------------------------------------|
 | Text           | printer's built-in font   | bold, underline, inverted, alignment, font A/B, width/height 1–8× |
 | Text as image  | bitmap from a TTF font    | bold, italic, underline, inverted, alignment, any size, sans/serif/mono |
+| Picture        | bitmap                    | upload, drag and drop or paste; dither (photos) or threshold (logos); width, alignment |
 | Table          | built-in font             | header row, separator line, per-column alignment, font A/B     |
 | Barcode        | bitmap                    | Code 128, EAN-13/8, UPC-A, Code 39, ITF, Codabar; bar width, height, label |
 | QR code        | bitmap                    | module size, error correction, alignment                       |
@@ -63,10 +64,30 @@ leaving it to the printer, so the preview breaks lines in the same places as the
 print. Barcodes and QR codes are drawn as bitmaps at printer resolution, so the
 preview shows exactly what is printed.
 
+### Pictures
+
+You can add a picture with **+ Picture** and **Choose an image**, by dropping a
+file onto the editor, or by pasting one with Ctrl/⌘+V. Pasting while a picture
+block is focused replaces its image; otherwise a new block is added.
+
+- **Size:** a picture that fits the paper is printed at its original size, one
+  image pixel per printer dot. A wider picture is shrunk to the paper width. Set
+  **Width** (in dots) to print it at a specific size, which can also enlarge it.
+  The printer prints about 8 dots per mm.
+- **Style:** *dither* gives photos grey tones as dot patterns. *Threshold* keeps
+  logos and text sharp; **Level** sets how dark a pixel has to be to print black.
+- **Storage:** uploads are rotated upright (using the photo's EXIF data),
+  transparent areas are made white, and images are stored as grayscale PNG in
+  `images/<sha256>.png`. A document only stores the image id, so identical
+  images are stored once. At startup, images that no saved document uses are
+  deleted if they are older than a day.
+- **Missing files:** if an image file is gone, the document still opens and
+  prints, with an "image missing" placeholder and a warning in the preview.
+
 ## Settings
 
 Settings are stored in `~/.local/share/bonnetje/config.toml`, next to
-`documents/*.json`. To use another directory, set `BONNETJE_HOME` or pass `--home`.
+`documents/*.json` and `images/`. To use another directory, set `BONNETJE_HOME` or pass `--home`.
 Everything can be edited in the UI.
 
 | Setting | Default | Notes |
@@ -127,6 +148,7 @@ src/bonnetje/
   renderer.py   Document -> ESC/POS bytes (python-escpos), Document -> preview image
   transport.py  Sends bytes to the network printer
   storage.py    Saved documents (one JSON file each)
+  images.py     Picture store: normalized uploads, content-addressed, garbage collected
   service.py    Bonnetje: the facade every UI talks to
   cli.py        Command line
   web/          FastAPI adapter and a static single-page UI (vanilla JS, no build step)
@@ -150,8 +172,7 @@ Not planned yet; collected for later:
 
 - **Mobile layout.** The UI works on a phone but has many layout issues.
 - **UI framework.** Consider a small framework (for example Preact, Lit, Alpine or htmx) to make the frontend code easier to read. Weigh this against having no build step.
-- **SQLite storage.** Keep settings and documents in a single SQLite database file instead of TOML and JSON files.
+- **SQLite storage.** Keep settings, documents and images in a single SQLite database file instead of TOML, JSON and PNG files.
 - **Native desktop UI.** It would use the same `Bonnetje` service.
-- **Images.** Upload a picture or logo as a block.
 - **Templates.** Variables in documents, such as `{date}`, filled in when printing.
 - **More connections.** USB and Bluetooth printers.

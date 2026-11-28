@@ -10,16 +10,28 @@ async function api(method, url, body, { raw = false } = {}) {
     headers: body !== undefined ? { "Content-Type": "application/json" } : {},
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) {
-    let info = { detail: `${res.status} ${res.statusText}` };
-    try { info = await res.json(); } catch { /* not JSON */ }
-    const err = new Error(formatDetail(info.detail));
-    err.block = info.block;
-    err.status = res.status;
-    throw err;
-  }
+  if (!res.ok) throw await failure(res);
   if (raw) return res.blob();
   return res.status === 204 ? null : res.json();
+}
+
+async function failure(res) {
+  let info = { detail: `${res.status} ${res.statusText}` };
+  try { info = await res.json(); } catch { /* not JSON */ }
+  const err = new Error(formatDetail(info.detail));
+  err.block = info.block;
+  err.status = res.status;
+  return err;
+}
+
+async function uploadImage(file) {
+  const res = await fetch("/api/images", {
+    method: "POST",
+    headers: { "Content-Type": file.type || "application/octet-stream" },
+    body: file,
+  });
+  if (!res.ok) throw await failure(res);
+  return (await res.json()).id;
 }
 
 function formatDetail(detail) {
@@ -34,6 +46,7 @@ function formatDetail(detail) {
 const BLOCKS = {
   text: { label: "Text", make: () => ({ type: "text", text: "", align: "left", bold: false, underline: false, invert: false, font: "a", width: 1, height: 1 }) },
   text_image: { label: "Text as image", make: () => ({ type: "text_image", text: "", align: "center", bold: false, italic: false, underline: false, invert: false, family: "sans", size: 32 }) },
+  image: { label: "Picture", make: () => ({ type: "image", image: "", align: "center", width: 0, mode: "dither", threshold: 128 }) },
   table: { label: "Table", make: () => ({ type: "table", rows: [["Item", "Qty", "Price"], ["", "", ""]], header: true, separator: true, columns_align: ["left", "right", "right"], columns_weight: [], font: "a" }) },
   barcode: { label: "Barcode", make: () => ({ type: "barcode", data: "", symbology: "code128", module_width: 2, height: 80, show_text: true, align: "center" }) },
   qr: { label: "QR code", make: () => ({ type: "qr", data: "", module_size: 6, error_correction: "M", align: "center" }) },
@@ -50,6 +63,7 @@ const state = {
   docs: [],
   dirty: false,
   errorBlock: null,
+  warnBlocks: new Set(),
 };
 
 function markDirty() {
@@ -172,6 +186,7 @@ const editors = {
       ctl.number(b, "size", "Size", 8, 300),
     ),
   ],
+  image: (b) => imageEditor(b),
   barcode: (b) => [
     ctl.input(b, "data", { class: "data-input mono", placeholder: "Barcode data, e.g. 4006381333931" }),
     el("div", { class: "row" },
@@ -207,6 +222,83 @@ const editors = {
   ],
   feed: (b) => [el("div", { class: "row" }, ctl.number(b, "lines", "Lines", 1, 20))],
 };
+
+// ------------------------------------------------------------------ pictures
+
+function imageFromTransfer(dt) {
+  if (!dt) return null;
+  const files = [...(dt.files || [])].filter((f) => f.type.startsWith("image/"));
+  if (files.length) return files[0];
+  const item = [...(dt.items || [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+  return item ? item.getAsFile() : null;
+}
+
+async function uploadInto(b, file) {
+  toast("Uploading image…");
+  try {
+    b.image = await uploadImage(file);
+    markDirty();
+    renderBlocks();
+    toast("Image added");
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+function addImageBlock(file) {
+  const b = BLOCKS.image.make();
+  state.doc.blocks.push(b);
+  renderBlocks();
+  $("#blocks").lastElementChild?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  uploadInto(b, file);
+}
+
+function imageEditor(b) {
+  const picker = el("input", {
+    type: "file", accept: "image/*", hidden: true,
+    onchange: (e) => { if (e.target.files[0]) uploadInto(b, e.target.files[0]); },
+  });
+  const missing = () => el("div", { class: "missing" },
+    "⚠ The image file is missing, so a placeholder will be printed. Choose, drop or paste a new image.");
+  const zone = el("div", {
+    class: "dropzone", tabindex: "0", title: "Click to choose an image",
+    onclick: () => picker.click(),
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picker.click(); } },
+    ondragover: (e) => { e.preventDefault(); e.stopPropagation(); zone.classList.add("over"); },
+    ondragleave: () => zone.classList.remove("over"),
+    ondrop: (e) => {
+      e.preventDefault(); e.stopPropagation(); zone.classList.remove("over");
+      const file = imageFromTransfer(e.dataTransfer);
+      if (file) uploadInto(b, file); else toast("That is not an image", true);
+    },
+  },
+    b.image
+      ? el("img", { class: "thumb", alt: "", src: `/api/images/${b.image}`, onerror: (e) => e.target.replaceWith(missing()) })
+      : el("div", { class: "drop-hint" }, el("strong", {}, "Choose an image"), " — or drop one here, or click here and paste with Ctrl/⌘+V"),
+    picker,
+  );
+
+  const threshold = el("input", {
+    type: "range", min: 1, max: 254, value: b.threshold, disabled: b.mode !== "threshold",
+    title: "Lighter ← → darker",
+    oninput: (e) => { b.threshold = Number(e.target.value); markDirty(); },
+  });
+  const mode = el("select", {
+    onchange: (e) => { b.mode = e.target.value; threshold.disabled = b.mode !== "threshold"; markDirty(); },
+  }, [["dither", "Dither (photos)"], ["threshold", "Threshold (logos, text)"]]
+    .map(([v, t]) => el("option", { value: v, selected: b.mode === v }, t)));
+
+  return [zone, el("div", { class: "row" },
+    el("label", {}, "Width", el("input", {
+      type: "number", min: 0, max: 4096, placeholder: "auto", value: b.width ? String(b.width) : "",
+      title: "Printed width in dots. Empty = original size, shrunk to fit the paper.",
+      oninput: (e) => { const v = parseInt(e.target.value, 10); b.width = Number.isNaN(v) ? 0 : Math.max(0, Math.min(4096, v)); markDirty(); },
+    }), el("span", { class: "hint" }, "dots")),
+    el("label", {}, "Style", mode),
+    el("label", {}, "Level", threshold),
+    ctl.align(b),
+  )];
+}
 
 const ncols = (b) => Math.max(1, ...b.rows.map((r) => r.length));
 
@@ -244,7 +336,8 @@ function renderBlocks() {
   }
   blocks.forEach((b, i) => {
     const move = (d) => { const j = i + d; [blocks[i], blocks[j]] = [blocks[j], blocks[i]]; markDirty(); renderBlocks(); };
-    root.append(el("div", { class: `block ${state.errorBlock === i ? "error" : ""}`, "data-index": i },
+    const cls = ["block", state.errorBlock === i && "error", state.warnBlocks.has(i) && "warn"].filter(Boolean).join(" ");
+    root.append(el("div", { class: cls, "data-index": i, "data-type": b.type },
       el("div", { class: "block-head" },
         el("span", { class: "block-type" }, BLOCKS[b.type]?.label ?? b.type),
         el("button", { type: "button", title: "Move up", disabled: i === 0, onclick: () => move(-1) }, "↑"),
@@ -272,8 +365,14 @@ async function updatePreview() {
   const seq = ++previewSeq;
   $("#paper").classList.add("loading");
   try {
-    const blob = await api("POST", "/api/preview", state.doc, { raw: true });
+    const res = await fetch("/api/preview", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state.doc),
+    });
+    if (!res.ok) throw await failure(res);
+    const warnings = JSON.parse(res.headers.get("X-Bonnetje-Warnings") || "[]");
+    const blob = await res.blob();
     if (seq !== previewSeq) return;
+    showWarnings(warnings);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = URL.createObjectURL(blob);
     $("#preview").src = previewUrl;
@@ -284,6 +383,14 @@ async function updatePreview() {
   } finally {
     if (seq === previewSeq) $("#paper").classList.remove("loading");
   }
+}
+
+function showWarnings(warnings) {
+  const box = $("#preview-warn");
+  box.hidden = !warnings.length;
+  box.replaceChildren(...warnings.map((w) => el("div", {}, `⚠ Block ${w.block + 1}: ${w.message}`)));
+  state.warnBlocks = new Set(warnings.map((w) => w.block));
+  document.querySelectorAll(".block").forEach((n) => n.classList.toggle("warn", state.warnBlocks.has(Number(n.dataset.index))));
 }
 
 function showBlockError(err) {
@@ -369,8 +476,9 @@ async function printDoc() {
   btn.disabled = true;
   btn.textContent = "Printing…";
   try {
-    await api("POST", "/api/print", state.doc);
-    toast("Sent to printer");
+    const res = await api("POST", "/api/print", state.doc);
+    if (res.warnings?.length) toast(`Printed with ${res.warnings.length} warning(s): ${res.warnings[0].message}`, true);
+    else toast("Sent to printer");
   } catch (err) {
     if (err.block !== undefined) showBlockError(err);
     toast(err.message, true);
@@ -484,6 +592,26 @@ function bind() {
     last?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     last?.querySelector("textarea, input")?.focus();
   }));
+
+  window.addEventListener("paste", (e) => {
+    const file = imageFromTransfer(e.clipboardData);
+    if (!file) return;
+    const active = document.activeElement;
+    // Pasting into a text field with text on the clipboard: let the text paste happen.
+    if (active?.matches?.("input, textarea") && e.clipboardData.types.includes("text/plain")) return;
+    e.preventDefault();
+    const card = active?.closest?.('.block[data-type="image"]');
+    const target = card ? state.doc.blocks[Number(card.dataset.index)] : null;
+    if (target) uploadInto(target, file); else addImageBlock(file);
+  });
+  const editor = $(".editor");
+  editor.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
+  editor.addEventListener("drop", (e) => {
+    const file = imageFromTransfer(e.dataTransfer);
+    if (!file) return;
+    e.preventDefault();
+    addImageBlock(file);
+  });
 
   window.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(); }

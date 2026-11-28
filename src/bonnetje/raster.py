@@ -17,7 +17,7 @@ from qrcode.exceptions import DataOverflowError
 
 from .config import PrinterSettings
 from .fonts import FontResolver
-from .model import Align, BarcodeBlock, ImageTextBlock, QrBlock
+from .model import Align, BarcodeBlock, ImageBlock, ImageTextBlock, QrBlock
 
 WHITE, BLACK = 255, 0
 ITALIC_SHEAR = 0.2
@@ -184,6 +184,54 @@ def qr_image(block: QrBlock, paper_w: int) -> Image.Image:
     small = Image.new("L", (n, n), WHITE)
     small.putdata([BLACK if cell else WHITE for row in matrix for cell in row])
     img = small.resize((size, size), Image.Resampling.NEAREST)
+    return to_mono(place(img, paper_w, block.align))
+
+
+# --------------------------------------------------------------------------- pictures
+
+
+def picture_size(block: ImageBlock, img: Image.Image, paper_w: int) -> tuple[int, int]:
+    """Original size, shrunk to the paper; or the requested width (never wider than the paper)."""
+    width = min(block.width or img.width, paper_w)
+    height = max(1, round(img.height * width / img.width))
+    return width, height
+
+
+def picture_image(block: ImageBlock, img: Image.Image, paper_w: int) -> Image.Image:
+    size = picture_size(block, img, paper_w)
+    gray = img.convert("L")
+    if size != gray.size:
+        gray = gray.resize(size, Image.Resampling.LANCZOS)
+    if block.mode == "threshold":
+        mono = gray.point(lambda v: 255 if v >= block.threshold else 0, mode="1")
+    else:
+        mono = gray.convert("1", dither=Image.Dither.FLOYDSTEINBERG)
+    return to_mono(place(mono, paper_w, block.align))
+
+
+def missing_picture(block: ImageBlock, paper_w: int, fonts: FontResolver) -> Image.Image:
+    """A dashed box saying the image is missing, printed instead of the picture."""
+    width = min(block.width or paper_w // 2, paper_w)
+    height = max(60, width // 3)
+    img = Image.new("L", (width, height), WHITE)
+    draw = ImageDraw.Draw(img)
+    draw.fontmode = "1"
+    dash = 8
+    for x in range(0, width, dash * 2):
+        draw.line((x, 0, min(x + dash, width - 1), 0), fill=BLACK, width=2)
+        draw.line((x, height - 2, min(x + dash, width - 1), height - 2), fill=BLACK, width=2)
+    for y in range(0, height, dash * 2):
+        draw.line((0, y, 0, min(y + dash, height - 1)), fill=BLACK, width=2)
+        draw.line((width - 2, y, width - 2, min(y + dash, height - 1)), fill=BLACK, width=2)
+    draw.line((0, 0, width - 1, height - 1), fill=BLACK)
+    draw.line((0, height - 1, width - 1, 0), fill=BLACK)
+    font = fonts.choose("sans").load(max(12, min(24, width // 10)))
+    label = "image missing"
+    tw = font.getlength(label)
+    asc, desc = font.getmetrics()
+    box = ((width - tw) / 2 - 6, (height - asc - desc) / 2 - 3, (width + tw) / 2 + 6, (height + asc + desc) / 2 + 3)
+    draw.rectangle(box, fill=WHITE)
+    draw.text(((width - tw) / 2, (height - asc - desc) / 2), label, font=font, fill=BLACK)
     return to_mono(place(img, paper_w, block.align))
 
 

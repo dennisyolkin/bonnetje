@@ -88,6 +88,20 @@ class TableBlock(_Block):
     font: PrinterFont = "a"
 
 
+class ImageBlock(_Block):
+    """A picture from the image store. A missing image prints a placeholder."""
+
+    type: Literal["image"] = "image"
+    image: str = Field("", description="Image id (sha256) in the image store")
+    align: Align = "center"
+    width: int = Field(
+        0, ge=0, le=4096,
+        description="Printed width in dots; 0 = original size, shrunk to fit the paper",
+    )
+    mode: Literal["dither", "threshold"] = "dither"
+    threshold: int = Field(128, ge=1, le=254, description="Gray level that becomes black (threshold mode)")
+
+
 class DividerBlock(_Block):
     type: Literal["divider"] = "divider"
     char: str = Field("-", min_length=1, max_length=1)
@@ -99,7 +113,9 @@ class FeedBlock(_Block):
 
 
 Block = Annotated[
-    Union[TextBlock, ImageTextBlock, BarcodeBlock, QrBlock, TableBlock, DividerBlock, FeedBlock],
+    Union[
+        TextBlock, ImageTextBlock, ImageBlock, BarcodeBlock, QrBlock, TableBlock, DividerBlock, FeedBlock
+    ],
     Field(discriminator="type"),
 ]
 

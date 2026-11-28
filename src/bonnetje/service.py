@@ -7,10 +7,12 @@ It knows nothing about HTTP or widgets.
 from __future__ import annotations
 
 import io
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import Settings, SettingsStore, default_home
 from .fonts import FontResolver
+from .images import ImageStore
 from .model import (
     BarcodeBlock,
     DividerBlock,
@@ -21,9 +23,21 @@ from .model import (
     TableBlock,
     TextBlock,
 )
-from .renderer import EscposRenderer, PreviewRenderer
+from .renderer import BlockWarning, EscposRenderer, PreviewRenderer
 from .storage import DocumentStore
 from .transport import NetworkTransport
+
+
+@dataclass
+class Preview:
+    png: bytes
+    warnings: list[BlockWarning] = field(default_factory=list)
+
+
+@dataclass
+class Rendered:
+    data: bytes
+    warnings: list[BlockWarning] = field(default_factory=list)
 
 
 class Bonnetje:
@@ -31,7 +45,9 @@ class Bonnetje:
         self.home = (home or default_home()).expanduser()
         self._settings_store = SettingsStore(self.home / "config.toml")
         self.documents = DocumentStore(self.home / "documents")
+        self.images = ImageStore(self.home / "images")
         self._apply(self._settings_store.load())
+        self.collect_unused_images()
 
     # ------------------------------------------------------------------ settings
     def _apply(self, settings: Settings) -> None:
@@ -63,23 +79,52 @@ class Bonnetje:
     def delete_document(self, doc_id: str) -> None:
         self.documents.delete(doc_id)
 
-    # ------------------------------------------------------------------ rendering
-    def render_escpos(self, doc: Document) -> bytes:
-        return EscposRenderer(self._settings.printer, self._fonts).render(doc)
+    # ------------------------------------------------------------------ images
+    def add_image(self, data: bytes) -> tuple[str, int, int]:
+        """Store an uploaded image; returns (id, width, height). Raises ImageError."""
+        image_id, img = self.images.add(data)
+        return image_id, img.width, img.height
 
-    def preview_png(self, doc: Document) -> bytes:
-        img = PreviewRenderer(self._settings.printer, self._fonts).render(doc)
+    def image_file(self, image_id: str) -> Path | None:
+        return self.images.file(image_id)
+
+    def collect_unused_images(self) -> int:
+        referenced: set[str] = set()
+        for summary in self.documents.list():
+            try:
+                doc = self.documents.get(summary.id)
+            except Exception:
+                continue
+            referenced.update(b.image for b in doc.blocks if b.type == "image" and b.image)
+        return self.images.collect_garbage(referenced)
+
+    # ------------------------------------------------------------------ rendering
+    def render(self, doc: Document) -> Rendered:
+        renderer = EscposRenderer(self._settings.printer, self._fonts, self.images)
+        data = renderer.render(doc)
+        return Rendered(data, renderer.warnings)
+
+    def render_escpos(self, doc: Document) -> bytes:
+        return self.render(doc).data
+
+    def preview(self, doc: Document) -> Preview:
+        renderer = PreviewRenderer(self._settings.printer, self._fonts, self.images)
+        img = renderer.render(doc)
         buf = io.BytesIO()
         img.save(buf, format="PNG", optimize=True)
-        return buf.getvalue()
+        return Preview(buf.getvalue(), renderer.warnings)
+
+    def preview_png(self, doc: Document) -> bytes:
+        return self.preview(doc).png
 
     # ------------------------------------------------------------------ printing
     def _transport(self) -> NetworkTransport:
         return NetworkTransport(self._settings.printer)
 
-    def print_document(self, doc: Document) -> None:
-        data = self.render_escpos(doc)  # render first: block errors never reach the printer
-        self._transport().send(data)
+    def print_document(self, doc: Document) -> list[BlockWarning]:
+        rendered = self.render(doc)  # render first: block errors never reach the printer
+        self._transport().send(rendered.data)
+        return rendered.warnings
 
     def check_printer(self) -> str:
         transport = self._transport()
